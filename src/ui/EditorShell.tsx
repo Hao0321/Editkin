@@ -30,6 +30,7 @@ import { MediaImportStatus } from "./MediaImportStatus";
 import { WorkspaceResizeHandle } from "./WorkspaceResizeHandle";
 import { useWorkspaceLayout } from "./workspaceLayout";
 import { autoRotoRuntimeStatusFromReceipt, initialAutoRotoRuntimeStatus } from "./autoRotoRuntimeStatus";
+import { isBeginnerGuideVisible, isBlockingDialogOpened } from "./beginnerGuideVisibility";
 import { runAutoRotoAction } from "../application/runAutoRotoAction";
 import { acceptProjectTask } from "../application/projectTask";
 import { PROJECT_FORMATS, projectFormatLabel } from "../application/projectFormats";
@@ -118,7 +119,20 @@ export function EditorShell(props: EditorShellProps) {
     window.localStorage.setItem(BEGINNER_GUIDE_KEY, "done");
     setBeginnerGuideOpened(false);
   };
-  const shortcutsBlocked = beginnerGuideOpened || colorWorkspaceOpened || (directorConsoleOpened && showWelcome) || batchAutoEdit.show || mobile.showConnect || agentConnectOpened || autoEditOpened;
+  // Issue #125: the guide backdrop (z-index 300) covered every shared
+  // `.modal-backdrop` dialog (z-index 100). Yield instead of racing z-index:
+  // while any blocking dialog is open the guide is not rendered, and it comes
+  // back untouched when the dialog closes — hiding it never marks it done.
+  const blockingDialogOpened = isBlockingDialogOpened({
+    agentConnectOpened,
+    autoEditOpened,
+    batchAutoEditShown: batchAutoEdit.show,
+    mobileConnectShown: mobile.showConnect,
+    colorWorkspaceOpened,
+    directorConsoleModalOpened: directorConsoleOpened && showWelcome,
+  });
+  const beginnerGuideVisible = isBeginnerGuideVisible(beginnerGuideOpened, blockingDialogOpened);
+  const shortcutsBlocked = beginnerGuideOpened || blockingDialogOpened;
   const closeAgentConnect = () => {
     setAgentConnectOpened(false);
     if (!returnToRemoteAfterAgent) return;
@@ -138,7 +152,7 @@ export function EditorShell(props: EditorShellProps) {
     const handleShortcut = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.repeat) return;
       const target = event.target instanceof Element ? event.target : undefined;
-      if (beginnerGuideOpened) {
+      if (beginnerGuideVisible) {
         if (event.key === "Escape") { event.preventDefault(); closeBeginnerGuide(); }
         return;
       }
@@ -150,7 +164,7 @@ export function EditorShell(props: EditorShellProps) {
     };
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, [beginnerGuideOpened, shortcutsBlocked]);
+  }, [beginnerGuideVisible, shortcutsBlocked]);
 
   const runAutoRoto = (maskId: string, sourceProject = project) => runAutoRotoAction({
     projectSession: props.projectSession, project: sourceProject, clipId: selectedClipId, maskId, playhead,
@@ -562,7 +576,7 @@ export function EditorShell(props: EditorShellProps) {
         <details className="project-format-control" data-testid="project-format-control" data-project-width={project.width} data-project-height={project.height}><summary aria-label="設定專案比例"><span data-testid="project-resolution">{projectFormatLabel(project.width, project.height)}</span><small>{project.width}×{project.height} · {project.fps} fps</small></summary><div><header><strong>專案比例</strong><span>只改畫布，不破壞原素材；可再到檢查器調整裁切與位置。</span></header>{PROJECT_FORMATS.map((format) => <button type="button" key={format.id} aria-label={`切換為 ${format.ratio} ${format.label}`} title={`${format.ratio} ${format.label} · ${format.width}×${format.height}`} className={project.width === format.width && project.height === format.height ? "active" : ""} onClick={(event) => { runCommand({ type: "set_project_resolution", width: format.width, height: format.height }, `專案已切換為 ${format.ratio} ${format.label}；素材位置與裁切仍可逐片調整。`); event.currentTarget.closest("details")?.removeAttribute("open"); }}><b>{format.ratio}</b><span><strong>{format.label}</strong><small>{format.use}</small></span></button>)}</div></details>
         <OperationStatus status={status} runtimeInfo={isDesktop ? `桌面版 · 即時預覽 · 自動儲存${mobile.remote?.active ? ` · 手機已連線${mobile.remoteStatus?.connectedCount ? ` ${mobile.remoteStatus.connectedCount}` : ""}` : ""}` : "本機編輯 · 自動儲存"} />
       </footer>
-      {beginnerGuideOpened && <Suspense fallback={null}><BeginnerGuide onClose={closeBeginnerGuide} onChooseMedia={() => document.querySelector<HTMLElement>('[data-testid="import-media-button"]')?.click()} /></Suspense>}
+      {beginnerGuideVisible && <Suspense fallback={null}><BeginnerGuide onClose={closeBeginnerGuide} onChooseMedia={() => document.querySelector<HTMLElement>('[data-testid="import-media-button"]')?.click()} /></Suspense>}
       {mobile.showConnect && (
         <Suspense fallback={null}><MobileConnectModal remote={mobile.remote} status={mobile.remoteStatus} networkSummary={mobile.networkSummary} agentLaunch={remoteAgentLaunch.state} onStartAgent={remoteAgentLaunch.start} onCancelAgent={remoteAgentLaunch.cancel} onClose={() => mobile.setShowConnect(false)} onStart={(confirmed) => void mobile.start(confirmed)} onStop={() => void mobile.stop()} onRevoke={(deviceId) => void mobile.revoke(deviceId)} onOpenAgentConnect={() => { mobile.setShowConnect(false); setReturnToRemoteAfterAgent(true); setAgentConnectOpened(true); }} /></Suspense>
       )}
